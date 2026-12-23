@@ -2,7 +2,7 @@
 
 **Watch. Understand. Capture. Revise.**
 
-Version 0.3.0 uses AI to explain the loaded captions in English, Hindi or Hinglish. **AI notes** gives a short takeaway, revision cards and a process diagram or concept outline when relevant. Numerical comparisons can appear as interactive bars. **Transcript** contains the original lines.
+Version 0.3.0 uses AI to explain the loaded captions in English, Hindi or Hinglish. **AI notes** covers the transcript in chronological sections. Each section has a takeaway, timestamped revision cards and a process diagram when relevant. Numerical comparisons can appear as interactive bars. **Transcript** contains the original lines.
 
 The extension works from available text. It cannot hear uncaptioned speech or see diagrams on screen. AI can misinterpret translations, labels or numbers. Use timestamps to verify important details.
 
@@ -40,9 +40,9 @@ If Gemini or Ollama returns HTTP 503, NoteDrop retries the affected request up t
 
 1. With a YouTube video open, look for **Study notes** below the green video card. Loaded player captions or an open transcript can appear automatically.
 2. Click **Load captions** to ask YouTube to open the transcript. If no lines appear, expand the video description, select **Show transcript**, and try again. For a Short, try **Open as a regular video** if the player does not expose captions.
-3. YouTube may load only part of a long transcript. Scroll within YouTube’s transcript in the same language and click **Add visible lines** to collect more. The displayed count reflects only the lines read.
+3. Check the caption time range against the video. **Load captions** or **Load full transcript** can scroll through YouTube’s transcript to collect lines that only appear as you scroll. If the transcript was already open, **Generate AI notes** also checks for this and collects the lines first. Let it finish before interacting with the transcript. If some lines are still missing, scroll to them in the same language and use **Transcript → Add visible lines**. A gap warning can also mean there was silence.
 4. Alternatively choose **Import captions** and load a UTF-8 SRT, VTT or timestamped TXT file up to 2 MB. You can also paste lines beginning with timestamps such as `0:15` or `1:02:30`. Choose the correct file for the current video. NoteDrop cannot independently check that it matches.
-5. Open **AI notes**, choose **English** for a Hindi-to-English explanation, and select **Generate AI notes**. Longer lectures are condensed in passes and may take several minutes on a CPU. Cancel stops pending work.
+5. Open **AI notes**, choose the language and select **Generate AI notes**. The extension sends one section at a time, starting a new one after five minutes or sooner for dense captions. Gemini can produce up to ten cards per section. Long lectures take multiple requests and can use more quota. **Cancel** stops pending work. **Resume notes** continues from the first unfinished section while the panel stays open with the same captions and settings.
 6. Select a timestamp or graph bar to seek. **Copy notes** or **Copy transcript** includes the title, video link and timestamps. Copy before changing captions, settings, tabs or videos or closing the panel. There is no permanent notes library yet.
 
 Some videos have no available transcript or require access that the player has not granted. NoteDrop does not bypass restrictions or infer missing speech. The YouTube layout may vary. If an updated extension cannot connect, reload both the extension and the video tab.
@@ -71,7 +71,7 @@ The browser install is needed only once. Alternatively set `CHROMIUM_PATH` to a 
 - `public/manifest.json` declares the toolbar action, panel, service worker, and content script. Vite emits deterministic script names and bundles assets and fonts locally.
 - `src/background/service-worker.ts` configures the toolbar action. The panel handles tab events only while open.
 - `src/content/youtube-detector.ts` reads the matching video heading on request and signals YouTube navigation events.
-- `src/content/transcript-extractor.ts` reads rendered transcript rows or loaded subtitle cues and handles timestamp jumps. It checks the active video before acting.
+- `src/content/transcript-extractor.ts` reads rendered transcript rows or loaded subtitle cues and handles timestamp jumps. On explicit loads it can scan a scrolling transcript and restore its original position. It checks the active video before acting.
 - `src/services/transcript/TranscriptService.ts` handles parsing, cleaning and grouping. Each chunk holds at most 4,000 caption text characters including line separators and retains source timestamps.
 - `src/services/ai/` contains the two providers, Zod validation, language prompts and long-input processing. Graphs are drawn by React from validated values found in the cited captions. No model HTML or script is executed.
 - `src/sidepanel/useTranscript.ts` manages bounded retries and discards late responses after navigation. The panel keeps captions in memory for the current view.

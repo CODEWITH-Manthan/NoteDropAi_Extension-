@@ -20,11 +20,18 @@ const issues = {
 const sources = { track: 'Player captions', panel: 'Visible YouTube transcript', import: 'Imported captions' }
 
 export function TranscriptWorkspace({ video, settings }: { video: Video; settings: Settings }) {
-  const { result, problem, loading, refresh, importText } = useTranscript(video)
+  const { result, problem, loading, refresh, importText, collect } = useTranscript(video)
   const [full, setFull] = useState(false)
   const [limit, setLimit] = useState(30)
   const [notice, setNotice] = useState('')
   const rows = result?.data.groups
+  const cues = result?.data.cues
+  const last = cues?.at(-1)
+  const end = last?.end ?? last?.start ?? 0
+  const possibleGap = cues?.some((cue, i) => {
+    const previous = cues[i - 1]
+    return cue.start - (previous?.end ?? previous?.start ?? 0) > 45
+  }) || (result?.duration ?? end) - end > 45
 
   useEffect(() => {
     if (!notice) return
@@ -63,7 +70,7 @@ export function TranscriptWorkspace({ video, settings }: { video: Video; setting
           disabled={loading} onClick={() => { setNotice(''); refresh() }}><RefreshCw size={17} /></button>}
       </div>
       {loading && <p role="status" className="flex gap-2 items-center hint">
-        <LoaderCircle size={18} className="animate-spin" /> Checking video captions…
+        <LoaderCircle size={18} className="animate-spin" /> Collecting video captions…
       </p>}
       {problem && <p role="status" className="hint">{issues[problem]}</p>}
       {!result && <>
@@ -79,12 +86,17 @@ export function TranscriptWorkspace({ video, settings }: { video: Video; setting
           <button aria-pressed={full} onClick={() => select(true)}>Transcript</button>
         </div>
         <div className="hint">
-          {sources[result.source]} · {result.data.cues.length} timed lines
-          {result.source === 'panel' && <p>Only loaded lines are included. Add more in Transcript before generating.</p>}
+          {sources[result.source]} · {result.data.cues.length} {result.data.cues.length === 1 ? 'timed line' : 'timed lines'}
+          <p>Captions from {timeLabel(result.data.cues[0]!.start)} to {timeLabel(end)}
+            {result.duration ? ' of ' + timeLabel(result.duration) : ''}</p>
+          {collect && <p>Generating notes will first scroll through YouTube’s transcript to collect more lines.</p>}
+          {(possibleGap || result.interrupted) && <p className="text-yellow-300">Captions may be incomplete. Notes can only cover loaded lines. Try loading again or import full captions.</p>}
         </div>
+        {result.source === 'panel' && !full && <button className="small-action" disabled={loading}
+          onClick={() => { setNotice(''); refresh() }}><RefreshCw size={15} /> Load full transcript</button>}
         {notice && <p role="status" className="notice">{notice}</p>}
-        <div hidden={full}>
-          <AINotes key={JSON.stringify([settings, result.revision])} settings={settings} groups={rows} video={video} jump={jump} />
+        <div hidden={full || loading}>
+          <AINotes key={JSON.stringify([settings, result.revision])} settings={settings} groups={rows} collect={collect} video={video} jump={jump} />
         </div>
         {full && <>
         <div className="flex flex-wrap gap-2">

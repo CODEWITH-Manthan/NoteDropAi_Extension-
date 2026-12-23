@@ -16,6 +16,7 @@ export const defaults: Settings = {
 
 export type Provider = {
   budget: number
+  maxCards: number
   generate: (input: { instructions: string; material: string }, schema: z.ZodType, signal: AbortSignal) => Promise<unknown>
 }
 
@@ -120,11 +121,12 @@ async function ollama({ model, endpoint }: Settings, signal: AbortSignal, progre
   if (details.remote_host || details.remote_model) throw new Error('Select a local Ollama model.')
   return {
     budget: 3600,
+    maxCards: 5,
     async generate(input, schema, signal) {
       const response = await request(endpoint + '/api/chat', signal, progress, {
         model, messages: [{ role: 'system', content: input.instructions }, { role: 'user', content: input.material }],
         stream: false, format: jsonSchema(schema),
-        options: { temperature: 0.15, num_ctx: 6144, num_predict: 950 },
+        options: { temperature: 0.15, num_ctx: 6144, num_predict: 1600 },
       })
       return JSON.parse(localReply.parse(response).message.content) as unknown
     },
@@ -144,7 +146,8 @@ async function gemini(settings: Settings, signal: AbortSignal, key: unknown, opt
     z.object({ name: z.string() }).parse(await request(url, signal, options.progress, undefined, key))
   }
   return {
-    budget: 60000,
+    budget: 6000,
+    maxCards: 10,
     async generate(input, schema, signal) {
       const response = await request(url + ':generateContent', signal, options.progress, {
         systemInstruction: { parts: [{ text: input.instructions }] },

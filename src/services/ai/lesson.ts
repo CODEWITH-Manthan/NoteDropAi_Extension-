@@ -15,25 +15,20 @@ export const lessonSchema = z.object({
     kind: z.enum(['Concept', 'Key point', 'Example', 'Exam tip', 'Remember']),
     title: short,
     explanation: sentence,
-  })).min(1).max(5),
+  })).min(1).max(10),
   steps: z.array(short).max(5),
-})
-
-export const outlineSchema = z.object({
-  points: z.array(z.object({ line: source, fact: sentence })).max(4),
 })
 
 export const languages = ['English', 'Hinglish', 'Hindi'] as const
 export type Language = typeof languages[number]
 
-export function prompt(lines: Cue[], language: Language, outline: boolean) {
+export function prompt(lines: Cue[], language: Language, maxCards = 10) {
   const output = language === 'Hinglish' ? 'simple conversational Hindi mixed with English, using only Latin letters'
     : language === 'Hindi' ? 'simple Hindi in Devanagari with English technical terms' : 'plain English only, even when the speaker uses Hindi'
-  const task = outline
-    ? 'Extract at most four essential facts. Write each in under 20 words with its source line. Preserve numbers, units and relationships. Use an empty points list for irrelevant content.'
-    : `Explain the lesson briefly to a beginner. Start with the actual takeaway in one sentence. No introductions or questions.
+  const task = `Write detailed study notes for this entire section of a video. Summarize the main takeaway in one sentence.
+Work through the beginning, middle and end in chronological order. Cover each distinct topic, including the final explanation. Preserve definitions, reasoning, formulas, steps, examples, technical terms, numbers, units and exceptions when present.
+Use up to ${maxCards} distinct revision cards. For a dense section aim for ${Math.ceil(maxCards * 0.7)}-${maxCards}, using fewer for sparse material. Give each a specific title and explain how or why in one or two complete sentences. Cite the supporting line for each card. Avoid repetition and filler.
 If measurements with the same unit are compared, you MUST generate a bar graph. Use bars with the exact numbers, their source line, short category labels and the shared unit. If no comparison use bars [] and unit "". Never invent quantities.
-Make 1 to ${Math.min(4, lines.length)} distinct revision cards. Each must teach a NEW detail beyond the summary. Title each with a specific term. Explain HOW or WHY in one complete sentence under 25 words. Preserve technical terms and key numbers. No generic titles, repetition or questions.
 For a process or cause and effect, give 2-5 short ordered steps, under 7 words each, without numbering. Otherwise steps must be [].`
   return { instructions: `You are a careful teacher. Read Hindi, Hinglish or English. Write all explanations and labels in ${output}. Teach the meaning in your own words. Skip greetings, repetition and ads.
 ${task}
@@ -84,6 +79,7 @@ export function groundLesson(raw: unknown, lines: Cue[], language: Language) {
   if (language === 'English' && written.some(text => /[\u0900-\u097f]/.test(text))) {
     throw new Error('The model didn’t translate the lesson into English. Please retry or choose another model.')
   }
+  cards.sort((a, b) => a.line - b.line)
   return { summary: parsed.summary, cards, steps, bars, unit: parsed.unit }
 }
 

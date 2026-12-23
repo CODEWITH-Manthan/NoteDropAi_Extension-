@@ -39,15 +39,67 @@ const segmentSelector = 'transcript-segment-view-model, yt-transcript-segment-vi
 
 function renderedRows(scope: Element) {
   const rows: CaptionRow[] = []
+  let first: Element | undefined
+  let last: Element | undefined
   for (const segment of scope.querySelectorAll(segmentSelector)) {
     if (segment.closest('[hidden], [aria-hidden="true"], [visibility="ENGAGEMENT_PANEL_VISIBILITY_HIDDEN"]')) continue
     const time = segment.querySelector('.ytwTranscriptSegmentViewModelTimestamp, .segment-timestamp, #timestamp')
     const body = segment.querySelector('.segment-text, .ytwTranscriptSegmentViewModelText, #segment-text')
       ?? Array.from(segment.querySelectorAll('span[role="text"]')).find(node => !time?.contains(node) && !node.contains(time))
     if (!time?.textContent || !body?.textContent || !body.getClientRects().length) continue
+    first ??= segment
+    last = segment
     rows.push({ start: time.textContent.trim(), text: body.textContent })
   }
-  return rows
+  return { rows, first, last }
+}
+
+function transcriptScroller({ first, last }: ReturnType<typeof renderedRows>) {
+  if (!first || !last) return
+  for (let node = first.parentElement; node && node !== document.body; node = node.parentElement) {
+    if (node.matches('ytd-watch-flexy, ytd-app, #page-manager')) break
+    if (node.clientHeight && node.scrollHeight > node.clientHeight &&
+        /auto|scroll/.test(getComputedStyle(node).overflowY)) {
+      // Normal lists already expose their offscreen captions.
+      const top = node.getBoundingClientRect().top - node.scrollTop
+      if (first.getBoundingClientRect().top - top < node.clientHeight &&
+          top + node.scrollHeight - last.getBoundingClientRect().bottom < node.clientHeight) return
+      return node
+    }
+  }
+}
+
+// Some transcript lists recycle their DOM rows. Walk overlapping viewports
+// only on an explicit load, without scrolling the page or seeking the player.
+async function collectRows(id: string, scope: Element, box: HTMLElement, initial: CaptionRow[]) {
+  const origin = box.scrollTop
+  const found = new Map<string, CaptionRow>()
+  function add(rows: CaptionRow[]) {
+    for (const row of rows) found.set(row.start + '\n' + row.text, row)
+  }
+  add(initial)
+  const deadline = performance.now() + 60000
+  let next = 0
+  let interrupted = true
+  try {
+    while (performance.now() < deadline && box.isConnected && box.clientHeight && playerScope(id) === scope) {
+      box.scrollTo({ top: next, behavior: 'instant' })
+      await new Promise(resolve => setTimeout(resolve, 75))
+      if (playerScope(id) !== scope || !box.isConnected || scope.querySelector('.ad-showing')) break
+      const { rows } = renderedRows(box)
+      if (!rows.length || Math.abs(box.scrollTop - next) > 2) break
+      add(rows)
+      const bottom = box.scrollHeight - box.clientHeight
+      if (box.scrollTop >= bottom - 1) {
+        interrupted = false
+        break
+      }
+      next = Math.min(bottom, box.scrollTop + Math.ceil(box.clientHeight * 0.75))
+    }
+  } finally {
+    if (box.isConnected && playerScope(id) === scope) box.scrollTo({ top: origin, behavior: 'instant' })
+  }
+  return { rows: [...found.values()], interrupted }
 }
 
 function showTranscript(scope: Element) {
@@ -63,7 +115,7 @@ function showTranscript(scope: Element) {
   return true
 }
 
-export function captions(id: string, open: boolean): CaptionResult {
+export async function captions(id: string, open: boolean, collect: boolean): Promise<CaptionResult> {
   const scope = playerScope(id)
   if (!scope || scope.querySelector('.ad-showing')) return { error: 'loading' }
   const video = player(scope)
@@ -71,10 +123,20 @@ export function captions(id: string, open: boolean): CaptionResult {
   if (scope.querySelector('ytd-player-error-message-renderer:not([hidden]), .ytp-error-content-wrap:not(:empty)')?.getClientRects().length) {
     return { error: 'restricted' }
   }
-  const rows = renderedRows(scope)
-  if (rows.length) return { source: 'panel', rows }
+  const duration = video && Number.isFinite(video.duration) ? video.duration : undefined
+  const panel = renderedRows(scope)
+  if (panel.rows.length) {
+    const box = transcriptScroller(panel)
+    const data = collect && box ? await collectRows(id, scope, box, panel.rows)
+      : { rows: panel.rows, needsCollection: !!box }
+    if (playerScope(id) !== scope) return { error: 'loading' }
+    return { source: 'panel', duration, ...data }
+  }
   const cues = video ? loadedCues(video) : []
-  if (cues.length) return { source: 'track', rows: cues }
+  if (cues.length) {
+    if (open && duration && duration - (cues.at(-1)?.end ?? 0) > 45 && showTranscript(scope)) return { error: 'loading' }
+    return { source: 'track', rows: cues, duration }
+  }
   if (!navigator.onLine) return { error: 'offline' }
   if (open && showTranscript(scope)) return { error: 'loading' }
   return { error: 'unavailable' }

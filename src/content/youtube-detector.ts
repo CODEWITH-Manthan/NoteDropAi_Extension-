@@ -21,7 +21,10 @@ function readTitle({ id, format }: TitleRequest): string | null {
 
 chrome.runtime.onMessage.addListener((message: TitleRequest | CaptionRequest, _sender, reply) => {
   if (message?.type === 'read-title') reply(readTitle(message))
-  if (message?.type === 'captions') reply(captions(message.id, message.open))
+  if (message?.type === 'captions') {
+    void captions(message.id, message.open, message.collect).then(reply, () => reply({ error: 'unavailable' }))
+    return true
+  }
   if (message?.type === 'seek') reply(seek(message.id, message.seconds))
 })
 

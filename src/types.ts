@@ -25,9 +25,9 @@ export type Preferences = {
 export type Cue = { start: number; end?: number; text: string }
 export type CaptionRow = Omit<Cue, 'start'> & { start: number | string }
 export type CaptionRequest =
-  | { type: 'captions'; id: string; open: boolean }
+  | { type: 'captions'; id: string; open: boolean; collect: boolean }
   | { type: 'seek'; id: string; seconds: number }
 
 export type CaptionResult =
-  | { source: 'track' | 'panel'; rows: CaptionRow[] }
+  | { source: 'track' | 'panel'; rows: CaptionRow[]; duration?: number; interrupted?: boolean; needsCollection?: boolean }
   | { error: 'unavailable' | 'restricted' | 'offline' | 'loading' | 'disconnected' }

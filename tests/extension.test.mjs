@@ -159,6 +159,48 @@ test('unpacked extension follows the active video in Chrome’s side panel', { t
   })
   await read('document.querySelector(".study > .flex-wrap button:last-child").click()')
   await expectPanel('3 timed lines', 'A vector is a quantity', 'Now add the vectors.')
+  // The transcript panel recycles the only visible row on each scroll.
+  await tab.evaluate(() => {
+    const watch = document.querySelector('ytd-watch-flexy')
+    watch.querySelectorAll('ytd-transcript-segment-renderer').forEach(node => node.remove())
+    watch.insertAdjacentHTML('beforeend', '<div id="transcript" style="height:100px;overflow-y:auto"><div style="height:600px;position:relative"></div></div>')
+    const box = watch.querySelector('#transcript')
+    function render() {
+      const index = Math.floor(box.scrollTop / 100)
+      box.firstChild.innerHTML = `
+        <ytd-transcript-segment-renderer style="position:absolute;top:${index * 100}px">
+          <span class="segment-timestamp">${3 + index * 3}:00</span>
+          <span class="segment-text">Topic number ${index}.</span>
+        </ytd-transcript-segment-renderer>`
+    }
+    box.addEventListener('scroll', render)
+    box.scrollTop = 200
+    render()
+    history.pushState({}, '', '/watch?v=Lecture1234')
+    watch.setAttribute('video-id', 'Lecture1234')
+    document.dispatchEvent(new Event('yt-navigate-finish'))
+  })
+  await expectPanel('Load full transcript', '1 timed line', 'Generating notes will first scroll')
+  assert.equal(await tab.evaluate(() => document.querySelector('#transcript').scrollTop), 200)
+  await read(`window.sections = []
+    window.fetch = async (url, options) => {
+      if (url.endsWith('/show')) return Response.json({ details: {} })
+      const lines = JSON.parse(options.body).messages[1].content.split('\\n\\n')[0].split('\\n')
+      const summary = lines.at(-1).replace(/^\\d+\\. /, '')
+      window.sections.push(summary)
+      if (window.sections.length === 2) return new Response(null, { status: 429 })
+      const data = { summary, cards: [{ kind: 'Concept', title: 'Topic', explanation: summary, line: lines.length }], steps: [], unit: '', bars: [] }
+      return Response.json({ done: true, message: { content: JSON.stringify(data) } })
+    }; true`)
+  await read('document.querySelector("[data-generate]").click()')
+  await expectPanel('6 timed lines', '18:00', 'Request limit reached', 'Resume notes', '1 of 3 sections ready')
+  assert.equal(await tab.evaluate(() => document.querySelector('#transcript').scrollTop), 200)
+  await read('document.querySelector("[data-generate]").click()')
+  await expectPanel('3 of 3 sections ready', 'Topic number 5.', 'Copy notes')
+  assert.deepEqual(await read('window.sections'), [1, 3, 3, 5].map(i => 'Topic number ' + i + '.'))
+  await read('[...document.querySelectorAll("button")].find(b => b.innerText.includes("Copy notes")).click()')
+  await expectPanel('Copied')
+  assert.match(await read('window.copied'), /Section 1 of 3.*Topic number 1.*Section 3 of 3.*18:00.*Topic number 5/s)
   await tab.evaluate(() => {
     history.pushState({}, '', '/shorts/1a2b3c4d5e6')
     const reel = document.createElement('ytd-reel-video-renderer')

@@ -17,10 +17,10 @@ const lesson = {
 }
 
 test('Hindi input stays in the material while the teacher receives the selected language', () => {
-  const { material, instructions } = prompt(lines, 'English', false)
+  const { material, instructions } = prompt(lines, 'English')
   assert.match(material, /छाया/)
   assert.match(instructions, /plain English only/)
-  assert.match(prompt(lines, 'Hinglish', false).instructions, /Latin letters/)
+  assert.match(prompt(lines, 'Hinglish').instructions, /Latin letters/)
 })
 
 test('cards use caption timestamps and charts require real measurements', () => {
@@ -42,24 +42,22 @@ test('rejects bad AI output, untranslated English results and nonexistent citati
   assert.throws(() => groundLesson(wrong, lines, 'English'), /valid captions/)
 })
 
-test('condenses a long lesson and keeps original times through translation retry', async () => {
+test('keeps each section and its original times through translation retry', async () => {
   const groups = Array.from({ length: 10 }, (_, i) => ({ start: i * 10, text: 'तथ्य '.repeat(20) }))
   const calls = []
   const provider = {
     budget: 550,
+    maxCards: 5,
     generate: async input => {
-      if (input.instructions.includes('essential facts')) {
-        return { points: [{ line: 2, fact: 'An important finding.' }] }
-      }
       if (input.instructions.startsWith('Translate')) return lesson
       return { ...lesson, summary: 'तथ्य' }
     },
   }
   const result = await makeNotes(provider, groups, 'English', new AbortController().signal, s => calls.push(s))
-  assert.ok(calls.length >= 4)
-  assert.equal(result.cards[0].start, 10)
-  assert.equal(result.summary, lesson.summary)
-  assert.equal(result.bars.length, 0)
+  assert.equal(calls.length, 4)
+  assert.equal(result.total, 2)
+  assert.deepEqual(result.sections.map(s => s.cards[0].start), [0, 50])
+  assert.ok(result.sections.every(s => s.summary === lesson.summary && s.bars.length === 0))
   const cancelled = AbortSignal.abort()
   await assert.rejects(makeNotes(provider, groups, 'English', cancelled, () => {}), { name: 'AbortError' })
 })
@@ -79,7 +77,7 @@ test('Gemini uses session credentials in headers only and validates its response
   const signal = new AbortController().signal
   const provider = await connect({ ...defaults, provider: 'Gemini' }, signal, stub)
   const result = await makeNotes(provider, lines, 'English', signal, () => {})
-  assert.equal(result.summary, lesson.summary)
+  assert.equal(result.sections[0].summary, lesson.summary)
 })
 
 const gemini = { ...defaults, provider: 'Gemini' }
@@ -90,6 +88,55 @@ function mockGemini(t, handler) {
   t.after(() => { delete globalThis.chrome })
   return t.mock.method(globalThis, 'fetch', handler)
 }
+
+test('Gemini covers a long lecture exactly once from first caption to last, even beyond 60k characters', async t => {
+  const groups = Array.from({ length: 720 }, (_, i) => ({
+    start: i * 5, text: 'Topic ' + i + ' ' + 'details '.repeat(13) + 'end',
+  }))
+  const received = []
+  mockGemini(t, async (_, options) => {
+    const request = JSON.parse(options.body)
+    const material = request.contents[0].parts[0].text
+    const lines = material.split('\n\n')[0].split('\n').map(line => line.replace(/^\d+\. /, ''))
+    received.push(...lines)
+    assert.ok(lines.join('\n').length <= 6000)
+    assert.match(request.systemInstruction.parts[0].text, /chronological order/)
+    const cards = [lines.length, 1].map(line => ({
+      ...lesson.cards[0], line, explanation: lines[line - 1],
+    }))
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ ...lesson, cards }) }] } }] })
+  })
+  const signal = new AbortController().signal
+  const provider = await connect(gemini, signal, 'test-key', { purpose: 'generate' })
+  const { sections, total } = await makeNotes(provider, groups, 'English', signal, () => {})
+  assert.deepEqual(received, groups.map(g => g.text))
+  assert.ok(total > 10)
+  assert.equal(sections.length, total)
+  const cards = sections.flatMap(s => s.cards)
+  assert.equal(cards[0].start, 0)
+  assert.equal(cards.at(-1).start, groups.at(-1).start)
+  assert.deepEqual(cards.map(c => c.start), cards.map(c => c.start).sort((a, b) => a - b))
+})
+
+test('time-based sections resume after cancellation without repeating completed requests', async () => {
+  const groups = [0, 299, 300, 599, 600].map(start => ({ start, text: 'Fact ' + start }))
+  const controller = new AbortController()
+  const requests = []
+  const provider = { budget: 6000, maxCards: 10, generate: async ({ material }) => {
+    requests.push(material)
+    return lesson
+  } }
+  let partial
+  await assert.rejects(makeNotes(provider, groups, 'Hindi', controller.signal, () => {}, notes => {
+    partial = notes
+    controller.abort()
+  }), { name: 'AbortError' })
+  assert.equal(requests.length, 1)
+  assert.equal(partial.total, 3)
+  const result = await makeNotes(provider, groups, 'Hindi', new AbortController().signal, () => {}, undefined, partial.sections)
+  assert.deepEqual(result.sections.map(s => s.start), [0, 300, 600])
+  assert.equal(requests.length, 3)
+})
 
 function skipWaits(t) {
   const delays = []
@@ -115,7 +162,7 @@ test('Gemini directly generates notes and replays the same POST after a 503', as
   const signal = new AbortController().signal
   const provider = await connect(gemini, signal, 'test-key', { purpose: 'generate', progress: s => messages.push(s) })
   const result = await makeNotes(provider, lines, 'English', signal, () => {})
-  assert.equal(result.summary, lesson.summary)
+  assert.equal(result.sections[0].summary, lesson.summary)
   assert.deepEqual(delays, [5000])
   assert.equal(calls.length, 2)
   assert.equal(calls[0], calls[1])
